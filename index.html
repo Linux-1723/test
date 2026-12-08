@@ -3,12 +3,134 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Cookie Viewer</title>
-    <h1 id="test">Waiting for JS...</h1>
+    <title>WebView Security & Capability Test</title>
+    <style>
+        body { font-family: monospace; background: #121212; color: #00ff66; padding: 15px; margin: 0; }
+        h2 { border-bottom: 1px solid #00ff66; padding-bottom: 5px; }
+        .section { background: #1e1e1e; padding: 10px; margin-bottom: 10px; border-radius: 5px; }
+        .success { color: #ff5555; font-weight: bold; } /* Red for found risks/interfaces */
+        .info { color: #55ffff; }
+        table { width: 100%; border-collapse: collapse; margin-top: 5px; }
+        th, td { text-align: left; padding: 4px; border: 1px solid #333; font-size: 12px; }
+        th { background: #222; }
+    </style>
+</head>
+<body>
+
+    <h2>🔍 WebView Capability Auditor</h2>
+    
+    <div class="section">
+        <h3>1. Environment Info</h3>
+        <p><strong>User Agent:</strong> <span class="info" id="ua"></span></p>
+        <p><strong>Current URL:</strong> <span class="info" id="url"></span></p>
+        <p><strong>Protocol / Origin:</strong> <span class="info" id="origin"></span></p>
+    </div>
+
+    <div class="section">
+        <h3>2. JavaScript Interfaces (`addJavascriptInterface`)</h3>
+        <p>Checking if the app exposed native Android objects to JavaScript:</p>
+        <div id="js-interfaces"><span class="info">Scanning window object...</span></div>
+    </div>
+
+    <div class="section">
+        <h3>3. Storage & Document Access</h3>
+        <p><strong>Accessible Cookies (document.cookie):</strong></p>
+        <pre id="cookies" class="info">(Checking...)</pre>
+        <p><strong>Local Storage Items:</strong></p>
+        <div id="local-storage"></div>
+    </div>
+
+    <div class="section">
+        <h3>4. File System & File Access Probe</h3>
+        <p>Attempting to fetch a local file resource (tests if `file://` or file access flags are misconfigured):</p>
+        <button onclick="testFileAccess()">Test Local File Fetch</button>
+        <pre id="file-result" class="info">Not tested yet.</pre>
+    </div>
+
 <script>
-    document.getElementById("test").innerText = "JS is working! Domain: " + window.location.hostname;
-    console.log("Domain is: " + window.location.hostname);
-    console.log("Cookies are: " + document.cookie);
+    // 1. Basic Info
+    document.getElementById('ua').textContent = navigator.userAgent;
+    document.getElementById('url').textContent = window.location.href;
+    document.getElementById('origin').textContent = window.location.origin;
+
+    // 2. Scan for Exposed Native Java/Kotlin Interfaces
+    // Developers often expose objects like "Android", "WebApp", "Native", etc.
+    function scanInterfaces() {
+        const container = document.getElementById('js-interfaces');
+        const commonNames = ['Android', 'AndroidInterface', 'WebApp', 'Native', 'Interface', 'Bridge', 'JSBridge', 'App', 'flutter', 'ReactNative'];
+        let found = [];
+
+        // Check a list of common bridge names
+        commonNames.forEach(name => {
+            if (window[name] !== undefined) {
+                found.push(name);
+            }
+        });
+
+        // Also deep-scan all properties on the window object for non-standard functions
+        for (let prop in window) {
+            // Filter out default browser properties and standard DOM objects
+            if (!commonNames.includes(prop) && typeof window[prop] === 'object' && window[prop] !== null) {
+                // Heuristic: Native bridges often contain functions
+                try {
+                    const keys = Object.getOwnPropertyNames(window[prop]);
+                    if (keys.length > 0 && prop !== "window" && prop !== "document" && !prop.startsWith("webkit")) {
+                        found.push(prop + " (Custom Object)");
+                    }
+                } catch(e) {}
+            }
+        }
+
+        if (found.length > 0) {
+            container.innerHTML = `<span class="success">⚠️ EXPOSED INTERFACES DETECTED:</span><br>` + found.join(', ');
+            
+            // Optional: Enumerate methods inside the found interface
+            found.forEach(name => {
+                const cleanName = name.split(' ')[0];
+                if (window[cleanName]) {
+                    console.log("Methods in " + cleanName + ":", Object.getOwnPropertyNames(window[cleanName]));
+                }
+            });
+        } else {
+            container.innerHTML = `<span class="info">No common custom JavaScript interfaces found on window object.</span>`;
+        }
+    }
+    scanInterfaces();
+
+    // 3. Storage Check
+    document.getElementById('cookies').textContent = document.cookie || "(No accessible non-HttpOnly cookies)";
+    
+    const lsContainer = document.getElementById('local-storage');
+    if (localStorage.length === 0) {
+        lsContainer.innerHTML = '<span class="info">LocalStorage is empty.</span>';
+    } else {
+        let lsTable = '<table><tr><th>Key</th><th>Value</th></tr>';
+        for (let i = 0; i < localStorage.length; i++) {
+            let key = localStorage.key(i);
+            lsTable += `<tr><td>${key}</td><td>${localStorage.getItem(key)}</td></tr>`;
+        }
+        lsTable += '</table>';
+        lsContainer.innerHTML = lsTable;
+    }
+
+    // 4. File Access Probe
+    function testFileAccess() {
+        const resultPre = document.getElementById('file-result');
+        resultPre.textContent = "Testing...";
+        
+        // Attempt to fetch a common internal Android asset or file path
+        fetch('file:///android_asset/index.html')
+            .then(response => {
+                if (response.ok) return response.text();
+                throw new Error("Status " + response.status);
+            })
+            .then(data => {
+                resultPre.innerHTML = '<span class="success">⚠️ VULNERABLE: Successfully read local asset file via fetch!</span>\n' + data.substring(0, 100) + "...";
+            })
+            .catch(err => {
+                resultPre.innerHTML = '<span class="info">Blocked / Failed (Expected secure behavior): ' + err.message + '</span>';
+            });
+    }
 </script>
 
 </body>
